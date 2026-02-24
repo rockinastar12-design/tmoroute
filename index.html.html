@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="ne">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>TMO Baglung - Smart Route Receipt</title>
+    
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <link rel="stylesheet" href="https://unpkg.com/leaflet-routing-machine/dist/leaflet-routing-machine.css" />
+    <link rel="stylesheet" href="https://unpkg.com/leaflet-control-geocoder/dist/Control.Geocoder.css" />
+    
+    <style>
+        :root { --blue: #003893; --red: #dc3545; --green: #1b5e20; --gold: #fbc02d; }
+        body, html { margin: 0; padding: 0; height: 100%; font-family: 'Segoe UI', Arial, sans-serif; background: #f4f7f9; }
+        
+        .header { background: var(--blue); color: white; padding: 12px 20px; display: flex; align-items: center; justify-content: space-between; z-index: 1002; }
+        .main-view { display: flex; height: calc(100vh - 65px); }
+        .sidebar { width: 400px; background: white; padding: 15px; box-shadow: 2px 0 15px rgba(0,0,0,0.1); z-index: 1001; overflow-y: auto; }
+        #map { flex: 1; height: 100%; z-index: 1; }
+        
+        .card { background: white; border: 1px solid #ddd; padding: 15px; border-radius: 8px; margin-bottom: 12px; }
+        .label { font-weight: bold; font-size: 13px; display: block; margin-bottom: 5px; color: #333; }
+        .input-box { width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 6px; margin-bottom: 10px; box-sizing: border-box; }
+        #auto-amt { background-color: #fff9c4; font-weight: bold; color: #b71c1c; border: 2px solid var(--gold); }
+        
+        .btn { border: none; padding: 14px; border-radius: 6px; font-weight: bold; cursor: pointer; width: 100%; font-size: 14px; transition: 0.3s; }
+        .btn-blue { background: var(--blue); color: white; }
+        .btn-green { background: var(--green); color: white; margin-top: 10px; }
+
+        @media print { 
+            .no-print, #map, .sidebar, .header { display: none !important; } 
+            .print-document { display: block !important; } 
+        }
+        .print-document { display: none; width: 100%; padding: 10mm; background: white; }
+    </style>
+</head>
+<body>
+
+<div class="header no-print">
+    <div style="display:flex; align-items:center; gap:12px;">
+        <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/2/23/Emblem_of_Nepal.svg/1200px-Emblem_of_Nepal.svg.png" height="35">
+        <h1 style="font-size:16px; margin:0;">TMO Baglung - Route Permit System</h1>
+    </div>
+</div>
+
+<div class="main-view no-print">
+    <div class="sidebar">
+        <div class="card">
+            <span class="label">१. रुट छान्नुहोस् (नक्सामा):</span>
+            <div id="search-from" style="margin-bottom:10px;"></div>
+            <div id="search-to"></div>
+        </div>
+
+        <div class="card">
+            <span class="label">२. सवारी र इजाजत विवरण:</span>
+            <input type="text" id="v-no" class="input-box" placeholder="सवारी साधन नम्बर">
+            <input type="text" id="l-no" class="input-box" placeholder="इजाजत पत्र नम्बर">
+        </div>
+
+        <div class="card">
+            <span class="label">३. रुट र राजस्व विवरण (Auto):</span>
+            <input type="text" id="route-name" class="input-box" placeholder="यात्रा खण्ड (Auto)" readonly>
+            <div style="display:flex; gap:10px;">
+                <input type="text" id="v-dist" class="input-box" placeholder="कि.मी." readonly>
+                <input type="text" id="auto-amt" class="input-box" placeholder="रकम" readonly>
+            </div>
+        </div>
+
+        <div class="card">
+            <span class="label">४. फोटो अपलोड:</span>
+            <input type="file" id="f1" class="input-box" accept="image/*">
+            <input type="file" id="f2" class="input-box" accept="image/*">
+        </div>
+
+        <button class="btn btn-blue" onclick="prepareReceipt()">सुरक्षित गर्नुहोस्</button>
+        <button id="print-btn" class="btn btn-green" style="display:none;" onclick="window.print()">रसिद प्रिन्ट गर्नुहोस्</button>
+    </div>
+    
+    <div id="map"></div>
+</div>
+
+<div class="print-document">
+    <div style="border: 4px solid var(--blue); padding: 30px;">
+        <center>
+            <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/2/23/Emblem_of_Nepal.svg/1200px-Emblem_of_Nepal.svg.png" height="70">
+            <h3 style="margin:5px;">गण्डकी प्रदेश सरकार</h3>
+            <h2 style="margin:5px;">यातायात व्यवस्था कार्यालय, बागलुङ</h2>
+            <div style="background: var(--blue); color: white; padding: 5px 15px; display: inline-block; border-radius: 4px; margin: 10px 0;">
+                <h2 style="margin:0;">पटके इजाजत–पत्र</h2>
+            </div>
+        </center>
+
+        <div style="margin-top: 30px; font-size: 18px; line-height: 2.2;">
+            <p><b>सवारी साधन नम्बर:</b> <span id="p-v-no" style="text-decoration: underline;"></span></p>
+            <p><b>इजाजत पत्र नम्बर:</b> <span id="p-l-no" style="text-decoration: underline;"></span></p>
+            <p><b>यात्रा खण्ड:</b> <span id="p-route" style="font-weight:bold; color:var(--blue);"></span></p>
+            <p><b>कुल दुरी:</b> <span id="p-dist"></span> कि.मी.</p>
+            <p><b>राजस्व रकम:</b> रू. <span id="p-amt" style="font-size: 22px; font-weight: bold;"></span> /-</p>
+            <p><b>जारी मिति:</b> <span id="p-date"></span></p>
+        </div>
+        
+        <div style="margin-top: 60px; display: flex; justify-content: space-between;">
+            <p>जारी गर्नेको दस्तखत: ........................</p>
+            <p>कार्यालयको छाप</p>
+        </div>
+    </div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/leaflet-routing-machine/dist/leaflet-routing-machine.js"></script>
+<script src="https://unpkg.com/leaflet-control-geocoder/dist/Control.Geocoder.js"></script>
+
+<script>
+    var map = L.map('map').setView([28.2721, 83.5901], 10);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
+
+    let routeFrom = "";
+    let routeTo = "";
+
+    var control = L.Routing.control({
+        waypoints: [null, null],
+        routeWhileDragging: true,
+        show: false,
+        geocoder: L.Control.Geocoder.nominatim()
+    }).addTo(map);
+
+    // रुट र दुरीको स्वचालित विवरण
+    control.on('routesfound', function(e) {
+        var summary = e.routes[0].summary;
+        var distanceKm = (summary.totalDistance / 1000).toFixed(2);
+        document.getElementById('v-dist').value = distanceKm;
+        
+        // Fee Calculation
+        let amount = distanceKm <= 50 ? 100 : (distanceKm <= 100 ? 200 : 300);
+        document.getElementById('auto-amt').value = amount;
+
+        // Route Name Display
+        document.getElementById('route-name').value = routeFrom + " - " + routeTo;
+    });
+
+    function setupSearch(id) {
+        let g = L.Control.geocoder({ defaultMarkGeocode: false, placeholder: id === 'search-from' ? "प्रस्थान..." : "गन्तव्य..." })
+        .on('markgeocode', function(e) {
+            let idx = (id === 'search-from' ? 0 : 1);
+            let locName = e.geocode.name.split(',')[0]; // छोटो नाम मात्र लिने
+            
+            if(id === 'search-from') routeFrom = locName;
+            else routeTo = locName;
+
+            control.spliceWaypoints(idx, 1, e.geocode.center);
+            map.setView(e.geocode.center, 13);
+        }).addTo(map);
+        document.getElementById(id).appendChild(g.getContainer());
+    }
+    setupSearch('search-from');
+    setupSearch('search-to');
+
+    function prepareReceipt() {
+        const vNo = document.getElementById('v-no').value;
+        const lNo = document.getElementById('l-no').value;
+        const dist = document.getElementById('v-dist').value;
+        const route = document.getElementById('route-name').value;
+        const amt = document.getElementById('auto-amt').value;
+
+        if(!vNo || !dist || !routeTo) { alert("कृपया रुट र विवरण पूर्ण भर्नुहोस्!"); return; }
+
+        document.getElementById('p-v-no').innerText = vNo;
+        document.getElementById('p-l-no').innerText = lNo;
+        document.getElementById('p-route').innerText = route;
+        document.getElementById('p-dist').innerText = dist;
+        document.getElementById('p-amt').innerText = amt;
+        document.getElementById('p-date').innerText = new Date().toLocaleDateString('ne-NP');
+
+        document.getElementById('print-btn').style.display = 'block';
+        alert("विवरण सुरक्षित भयो। अब प्रिन्ट गर्न सक्नुहुन्छ।");
+    }
+</script>
+</body>
+</html>
